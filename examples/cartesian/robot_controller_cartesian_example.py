@@ -19,7 +19,8 @@ sys.path.append('../../src')
 from robot_controller import robot
 
 # Global Constants
-drive_path = '172.29.208.124' # Beaker
+drive_path = '10.1.1.30'    # CRX10 Beaker
+# Beaker
 #drive_path = '129.101.98.215' # DJ
 #drive_path = '129.101.98.244' # Larry
 
@@ -42,6 +43,9 @@ def main():
         # crx10.set_joints_to_home_position()
 
         # Read current cartesian coordinates
+        # Make Examples: 
+            
+
         crx10.read_current_cartesian_pose()
 
         crx10.write_cartesian_position([714, -170, 650])

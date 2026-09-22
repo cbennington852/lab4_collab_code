@@ -21,7 +21,7 @@ from robot_controller import robot
 
 # Global Constants
 #drive_path = '129.101.98.214' # Bill
-drive_path = '129.101.98.215' # DJ
+drive_path = '10.1.1.30' # DJ
 #drive_path = '129.101.98.244' # Larry
 
 def main():
@@ -46,11 +46,11 @@ def main():
         #crx10.set_joints_to_home_position()
 
         # Open Gripper
-        crx10.gripper('open')
+        crx10.schunk_gripper('open')
         time.sleep(2)
 
         # Close Gripper
-        crx10.gripper('close')
+        crx10.schunk_gripper('close')
         time.sleep(2)
 
         # increment loops
