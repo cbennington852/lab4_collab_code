@@ -98,32 +98,37 @@ client.loop_forever()
 
 # Imports
 import sys
+import json
 sys.path.append('../src')
 from robot_controller import robot
 from typing import NamedTuple
 import time
 import FANUCethernetipDriver as EIP
 import copy
-import time
 import paho.mqtt.client as mqtt
+import paho.mqtt.publish as publish
+import random
 
+# SETTINGS
 
-# Michel is broker and BILL.
-# Charles is DJ
+MQTT_BROKER_IP = '129.101.132.209'
+MQTT_PORT = 1883
+CURRENT_ROBOT = 'DJ'
 
-# Broker Address
-IP_ADDR = "129.101.132.209"
 ROBOTS = {
-    "DJ" : '10.1.1.30' ,
-    "BILL" : '10.1.1.31'
+    "BILL" : '10.1.1.31',
+    "DJ" : '10.1.1.30'
 }
-drive_path = ROBOTS['DJ']
-HAS_DICE = False
-CHANNEL = {
-    "DJ_HAS_DICE" : 'DJ/has_dice',
-    "DJ_CURRENT_STAGE" : 'DJ/stage',
-    "DJ_POSITIONED" : 'DJ/positioned'
-}
+
+OTHER_ROBOT = 'DJ' if CURRENT_ROBOT == 'BILL' else 'BILL'
+CURRENT_IP = ROBOTS[CURRENT_ROBOT]
+MQTT_CLIENT_ID = CURRENT_ROBOT
+
+# POSITIONS
+START_LOCATION = [0, 0, 0, 0, 0, 0] # cart position
+MEETING_LOCATION = [0, 0, 0, 0, 0, 0] # cart position
+SAFE_LOCATION = copy.deepcopy(MEETING_LOCATION) # cart position
+RANDOM_OFFSET = [500, 500, 300]
 
 # Global Positions:
 MEETING_PLACE_DJ = [
@@ -142,13 +147,16 @@ MEETING_PLACE_BILL = [
     -45.958,
     -7.311
 ]
+# HOME_POSITIONS = {
+#     "DJ"
+# }
 HOME_POSITION_DJ = [
-    633.367,
-    -14.117,
-    347.720,
-    176.624,
-    1.579,
-    25.557
+    594.185,
+    -32.643,
+    491.753,
+    179.193,
+    -0.669,
+    -147.212
 ]
 HOME_POSITION_BILL = [
     626.617, # x
@@ -159,6 +167,195 @@ HOME_POSITION_BILL = [
     45.038
 ]
 
+DICE_POSITONS = {
+    "BILL": [
+        369.888,
+        -9.095,
+        38.852,
+        -178.661,
+        1.334,
+        -47.820
+    ],
+    "DJ" : None
+}
+
+
+if CURRENT_ROBOT == 'BILL':
+    START_LOCATION = copy.deepcopy(HOME_POSITION_BILL)
+    MEETING_LOCATION = copy.deepcopy(MEETING_PLACE_BILL)
+    SAFE_LOCATION = copy.deepcopy(MEETING_LOCATION) # cart position
+    SAFE_LOCATION[1] += 90.0
+elif CURRENT_ROBOT == 'DJ':
+    START_LOCATION = copy.deepcopy(HOME_POSITION_DJ)
+    MEETING_LOCATION = copy.deepcopy(MEETING_PLACE_DJ)
+    SAFE_LOCATION = copy.deepcopy(MEETING_LOCATION) # cart position
+    SAFE_LOCATION[1] -= 90.0
+else:
+    raise ValueError(f"Invalid robot selected, must be in {ROBOTS}")
+
+
+# CHANNELS
+CHANNEL_SELF_POSITIONED = f'{CURRENT_ROBOT}/positioned'
+CHANNEL_SELF_RELEASED = f'{CURRENT_ROBOT}/released'
+CHANNEL_SELF_GRABBED = f'{CURRENT_ROBOT}/grabbed'
+CHANNEL_SELF_CLEARED_AREA = f'{CURRENT_ROBOT}/cleared_area'
+
+CHANNEL_OTHER_POSITIONED = f'{OTHER_ROBOT}/positioned'
+CHANNEL_OTHER_RELEASED = f'{OTHER_ROBOT}/released'
+CHANNEL_OTHER_GRABBED = f'{OTHER_ROBOT}/grabbed'
+CHANNEL_OTHER_CLEARED_AREA = f'{OTHER_ROBOT}/cleared_area'
+
+# MQTT SUBSCRIBER LOGIC
+
+def await_message(channel: str) -> str:
+    def on_connect(client, userdata, flags, rc, properties=None):
+        client.subscribe(channel)
+
+    output: str
+    def on_message(client, userdata, msg):
+        print(f"Received message : {CURRENT_ROBOT} -- {channel} -> [{msg}]")
+        nonlocal output
+        output = msg.payload.decode()
+
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=MQTT_CLIENT_ID)
+    client.on_connect = on_connect
+    client.on_message = on_message
+
+    client.connect(MQTT_BROKER_IP, MQTT_PORT, 60)
+
+    client.loop_forever()
+    return output
+
+def await_json_message(channel: str) -> any:
+    return json.decoder.JSONDecoder().decode(await_json_message(channel))
+
+def await_positioned() -> list[int]:
+    offset = await_json_message(CHANNEL_OTHER_POSITIONED)
+    position = [a + b for a, b in zip(offset, MEETING_LOCATION[:3])]
+    return position
+
+def await_grabbed():
+    return await_message(CHANNEL_OTHER_GRABBED)
+
+def await_released():
+    return await_message(CHANNEL_OTHER_RELEASED)
+
+def await_cleared_area():
+    return await_message(CHANNEL_OTHER_CLEARED_AREA)
+
+# MQTT PUBLISHER LOGIC
+
+def signal_message(channel : str , message : str = "True"):
+    print(f"Sent message : {CURRENT_ROBOT} -- {channel} -> [{message}]")
+    publish.single(
+        topic=channel, 
+        payload=message, 
+        hostname=MQTT_BROKER_IP,
+        port=1883
+    )
+
+def signal_positioned(offset):
+    signal_message(CHANNEL_SELF_RELEASED, json.dumps(list(offset[:3])))
+
+def signal_grabbed():
+    signal_message(CHANNEL_SELF_GRABBED)
+
+def signal_released():
+    signal_message(CHANNEL_SELF_RELEASED)
+
+def signal_cleared_area():
+    signal_message(CHANNEL_SELF_CLEARED_AREA)
+
+# DICE PASSING LOGIC
+
+def open_grabber(crx10):
+    if CURRENT_ROBOT == "BILL":
+        # Ensure Gripper open
+        crx10.onRobot_gripper(
+            150, # Width
+            80, # force
+            wait=True
+        )
+        time.sleep(1)
+    elif CURRENT_ROBOT == "DJ":
+        # Ensure Gripper open
+        crx10.schunk_gripper('open')
+        time.sleep(1)
+    else:
+        raise ValueError("Exploded")
+
+def close_grabber(crx10):
+    if CURRENT_ROBOT == "BILL":
+        # Ensure Gripper close
+        crx10.onRobot_gripper(
+            80, # Width
+            80, # force
+            wait=True
+        )
+        time.sleep(1)
+    elif CURRENT_ROBOT == "DJ":
+        # Ensure Gripper close
+        crx10.schunk_gripper('close')
+        time.sleep(1)
+    else:
+        raise ValueError("Exploded")
+    
+def reset_to_home(crx10):
+    crx10.write_cartesian_position(START_LOCATION)
+
+
+def goto_start(crx10):
+    open_grabber(crx10)
+    print("Going to home")
+    crx10.write_cartesian_position(START_LOCATION)
+
+def position_dice_grab(crx10, position):
+    current_pos = crx10.read_cartesian_pose()
+    align_pos = list(position)
+    align_pos[0] = current_pos[0] # Keep same X position to avoid hitting dice sideways
+    crx10.write_cartesian_position(align_pos) # align with dice on y and z
+    crx10.write_cartesian_position(position) # align with dice on x
+
+def grab_dice(crx10, position):
+    position_dice_grab(crx10, position)
+    close_grabber(crx10)
+    signal_grabbed()
+    await_released()
+
+def randomize_position(crx10):
+    offset = [a * (1.0 - random.random()*2) for a in RANDOM_OFFSET[:3]]
+    position = [a + offset for a in MEETING_LOCATION[:3]]
+    crx10.write_cartesian_position(position)
+    signal_positioned(offset)
+
+def clear_area(crx10):
+    current_pos = crx10.read_cartesian_pose()
+    align_pos = list(SAFE_LOCATION)
+    align_pos[0] = current_pos[0] # Keep same X position to avoid hitting dice sideways
+    crx10.write_cartesian_position(align_pos) # align with dice on y and z
+    signal_cleared_area()
+
+def give_dice(crx10):
+    await_grabbed()
+    open_grabber(crx10)
+
+def do_dj_dice_grabs(crx10):
+    for _ in range(3):
+        position = await_positioned()
+        grab_dice(crx10, position)
+        await_cleared_area()
+        randomize_position(crx10)
+        give_dice(crx10)
+        clear_area()
+
+def do_bill_dice_grabs(crx10):
+    for _ in range(3):
+        randomize_position(crx10)
+        give_dice(crx10)
+        clear_area()
+        position = await_positioned()
+        grab_dice(crx10, position)
+        await_cleared_area()
 
 def on_connect(client, userdata, flags, reason_code, properties):
     if reason_code == 0:
@@ -169,86 +366,125 @@ def on_connect(client, userdata, flags, reason_code, properties):
 def print_cart(cart1):
     print(f"X:{cart1[0]} Y:{cart1[1]} Z:{cart1[2]} W:{cart1[3]} P:{cart1[4]} R:{cart1[5]}")  
 
-
-
-
-
 def main():
-    """! Main program entry"""
-
-    # 1. Create a client instance using the mandatory v2 API specification
-    client = mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2)
-    client.on_connect = on_connect
-    client.connect(IP_ADDR, 1883, 60)
-    client.loop_start()
+    crx10 = robot(ROBOTS[CURRENT_ROBOT])
     time.sleep(1)
+    crx10.set_speed(40)
+    goto_start(crx10)
 
-    DJ_crx10 = robot(ROBOTS['DJ'])
-    BILL_crx10 = robot(ROBOTS['BILL'])
+    
+    # if (CURRENT_ROBOT == 'BILL'):
+    #     grab_dice_at_start()
 
-    # # Set robot speed
-    REGULAR_SPEED = 120
-    DJ_crx10.set_speed(REGULAR_SPEED)
-    BILL_crx10.set_speed(REGULAR_SPEED)
+    # do_dice_grabs()
 
-    # # Disable the conveyor belt.
-    DJ_crx10.conveyor('stop')
-    BILL_crx10.conveyor('stop')
-
-    # Move DJ to home positoon.
-    DJ_crx10.write_cartesian_position(HOME_POSITION_DJ)
-    BILL_crx10.write_cartesian_position(HOME_POSITION_BILL)
+    # if (CURRENT_ROBOT == 'BILL'):
+    #     drop_dice_at_start()
+    # else: reset_to_home()
 
 
-    def dj_handoff_to_bill():
-        # Bill close
-        BILL_crx10.onRobot_gripper(
-            80, # Width
-            80, # force
-            wait=True
-        )
-        time.sleep(1)
+if __name__ == "__main__":
+    main()
+# def main():
+#     """! Main program entry"""
+
+#     # 1. Create a client instance using the mandatory v2 API specification
+#     client = mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2)
+#     client.on_connect = on_connect
+#     client.connect(IP_ADDR, 1883, 60)
+#     client.loop_start()
+#     time.sleep(1)
+
+#     DJ_crx10 = robot(ROBOTS['DJ'])
+#     BILL_crx10 = robot(ROBOTS['BILL'])
+
+#     # # Set robot speed
+#     REGULAR_SPEED = 120
+#     DJ_crx10.set_speed(REGULAR_SPEED)
+#     BILL_crx10.set_speed(REGULAR_SPEED)
+
+#     # # Disable the conveyor belt.
+#     DJ_crx10.conveyor('stop')
+#     BILL_crx10.conveyor('stop')
+
+#     # Move DJ to home positoon.
+#     DJ_crx10.write_cartesian_position(HOME_POSITION_DJ)
+#     BILL_crx10.write_cartesian_position(HOME_POSITION_BILL)
+
+
+#     def dj_handoff_to_bill():
+#         # Bill close
+#         BILL_crx10.onRobot_gripper(
+#             80, # Width
+#             80, # force
+#             wait=True
+#         )
+#         time.sleep(1)
      
-        # dj open
-        DJ_crx10.schunk_gripper('open')
-        time.sleep(1)
-        # finish.
+#         # dj open
+#         DJ_crx10.schunk_gripper('open')
+#         time.sleep(1)
+#         # finish.
         
 
-    def bill_handoff_to_dj():
-        # Dj close
-        DJ_crx10.schunk_gripper('close')
-        time.sleep(1)
+#     def bill_handoff_to_dj():
+#         # Dj close
+#         DJ_crx10.schunk_gripper('close')
+#         time.sleep(1)
 
-        # bill open
-        BILL_crx10.onRobot_gripper(
-            150, # Width
-            80, # force
-            wait=True
-        )
-        time.sleep(1)
-        # finish
+#         # bill open
+#         BILL_crx10.onRobot_gripper(
+#             150, # Width
+#             80, # force
+#             wait=True
+#         )
+#         time.sleep(1)
+#         # finish
 
 
-    def prepare_meeting_spot(offset_x , offset_y , offset_z):
-        new_dj_meeting_spot = copy.deepcopy(MEETING_PLACE_DJ)
-        new_bill_meeting_spot = copy.deepcopy(MEETING_PLACE_BILL)
+#     class MeetingDetails(NamedTuple):
+#         new_dj_meeting_spot : list[float]
+#         new_bill_meeting_spot : list[float]
+#         behind_new_dj_meeting_spot : list[float]
+#         behind_new_bill_meeting_spot : list[float]
 
-        ####### Apply offsets
-        # Apply X
-        new_dj_meeting_spot[0] += offset_x
-        new_bill_meeting_spot[0] += offset_x
 
-        # apply y
-        new_dj_meeting_spot[1] += offset_y
-        new_bill_meeting_spot[1] += offset_y
+#     def prepare_meeting_spot(offset_x , offset_y , offset_z) -> MeetingDetails:
+#         new_dj_meeting_spot = copy.deepcopy(MEETING_PLACE_DJ)
+#         new_bill_meeting_spot = copy.deepcopy(MEETING_PLACE_BILL)
 
-        # apply z
-        new_dj_meeting_spot[2] += offset_z
-        new_bill_meeting_spot[2] += offset_z
+#         ####### Apply offsets
+#         # Apply X
+#         new_dj_meeting_spot[0] += offset_x
+#         new_bill_meeting_spot[0] += offset_x
 
-        ###### Deterine the space behind the meeting spot.
-        behind_new_meeting_spot = 
+#         # apply y
+#         new_dj_meeting_spot[1] += offset_y
+#         new_bill_meeting_spot[1] += offset_y
+
+#         # apply z
+#         new_dj_meeting_spot[2] += offset_z
+#         new_bill_meeting_spot[2] += offset_z
+
+#         ###### Deterine the space behind the meeting spot.
+#         behind_new_dj_meeting_spot = copy.deepcopy(new_dj_meeting_spot)
+#         behind_new_bill_meeting_spot = copy.deepcopy(new_bill_meeting_spot)
+
+#         # Whatever "behind means"
+#         BEHIND_OFFSET = 30
+#         behind_new_bill_meeting_spot[1] += BEHIND_OFFSET # add 30 to y.
+#         behind_new_dj_meeting_spot[1] -= BEHIND_OFFSET # subtrasct 30 from y
+
+#         return MeetingDetails(
+#             new_dj_meeting_spot=new_dj_meeting_spot,
+#             new_bill_meeting_spot=new_bill_meeting_spot,
+#             behind_new_dj_meeting_spot=behind_new_dj_meeting_spot,
+#             behind_new_bill_meeting_spot=behind_new_bill_meeting_spot
+#         )
+
+#     def move_to_meeting(meeting_details : MeetingDetails):
+#             # Move behind meeting spots
+#             DJ_crx10.write_cartesian_position(HOME_POSITION_DJ)
 
 
 
@@ -287,16 +523,3 @@ def main():
 
     # Publish current status
  
-
-
-
-    # # End program
-    print("==============================")
-    print("END OF PROGRAM")
-    print("==============================")
-    # Drop Connection
-    client.loop_stop()
-    client.disconnect()
-
-if __name__=="__main__":
-    main()
