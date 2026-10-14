@@ -114,7 +114,7 @@ import time
 
 MQTT_BROKER_IP = '10.1.1.132'
 MQTT_PORT = 1883
-CURRENT_ROBOT = 'DJ'
+CURRENT_ROBOT = 'BILL'
 
 ROBOTS = {
     "BILL" : '10.1.1.31',
@@ -387,7 +387,7 @@ def generate_valid_rand_offset():
 
     
 
-    def check_if_in_sphere(pos, maxdist = 1249):
+    def check_if_in_sphere(pos, maxdist = 1249 - 200):
         return pos[0] ** 2 + pos[1] ** 2 + pos[2] ** 2 < maxdist ** 2
 
     def generate_rand_pos():
@@ -476,24 +476,29 @@ def give_dice(crx10):
 
 def do_ending_90_degree_turn(crx10):
     # Above the dice drop off point
+    print("Doing an ending 90 degree turn")
     pos = copy.deepcopy(DICE_POSITONS[CURRENT_ROBOT])
     pos[2] += 100
     crx10.write_cartesian_position(pos)
+    print("above dice drop point")
  
     # Rotating 90 degrees
     pos[5] += 90
     crx10.write_cartesian_position(pos)
+    print("Rotating dice 90 degrees")
 
     # Back and home
-    pos[2] -= 200
+    pos[2] -= 100
     crx10.write_cartesian_position(pos)
+    print("going to dice position ")
 
     open_grabber(crx10)
 
     pos[2] += 200
     crx10.write_cartesian_position(pos)
-
+    print("Going well above")
     reset_to_home(crx10)
+    print("Returning to home")
 
 
 
@@ -557,8 +562,7 @@ def main():
     # crx10.write_cartesian_position(MEETING_PLACE_DJ)
     start_time = time.time()
     goto_start(crx10)
-    # DJ
-    # open_grabber(crx10)
+    open_grabber(crx10)
     # close_grabber(crx10)
     # open_grabber(crx10)
 
