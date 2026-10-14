@@ -555,6 +555,7 @@ def main():
     time.sleep(1)
     crx10.set_speed(70)
     # crx10.write_cartesian_position(MEETING_PLACE_DJ)
+    start_time = time.time()
     goto_start(crx10)
     # DJ
     if CURRENT_ROBOT == 'DJ':
@@ -572,6 +573,9 @@ def main():
         do_bill_dice_grabs(crx10)
         # drop_dice_at_start(crx10)
         do_ending_90_degree_turn(crx10)
+
+    end_time = time.time()
+    print(f"Total Program Time: {end_time-start_time}")
 
         
 
