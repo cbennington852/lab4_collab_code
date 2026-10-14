@@ -112,7 +112,7 @@ import time
 
 # SETTINGS
 
-MQTT_BROKER_IP = '10.1.1.132'
+MQTT_BROKER_IP = '10.1.1.146'
 MQTT_PORT = 1883
 CURRENT_ROBOT = 'DJ'
 
@@ -129,11 +129,17 @@ MQTT_CLIENT_ID = CURRENT_ROBOT
 START_LOCATION = [0, 0, 0, 0, 0, 0] # cart position
 MEETING_LOCATION = [0, 0, 0, 0, 0, 0] # cart position
 SAFE_LOCATION = copy.deepcopy(MEETING_LOCATION) # cart position
-RANDOM_OFFSET = [500, 500, 300]
+RANDOM_OFFSET = [
+    500, # x
+    500, # y
+    300  # z
+]
+
+
 
 # Global Positions:
 MEETING_PLACE_DJ = [
-    335.029,
+    335.029 ,
     717.254,
     309.475,
     84.659,
@@ -157,7 +163,7 @@ HOME_POSITION_DJ = [
     491.753,
     179.193,
     -0.669,
-    -147.212
+    -10.0
 ]
 HOME_POSITION_BILL = [
     626.617, # x
@@ -206,6 +212,8 @@ CHANNEL_OTHER_RELEASED = f'{OTHER_ROBOT}/released'
 CHANNEL_OTHER_GRABBED = f'{OTHER_ROBOT}/grabbed'
 CHANNEL_OTHER_CLEARED_AREA = f'{OTHER_ROBOT}/cleared_area'
 
+# Need timestamp in message
+
 # MQTT SUBSCRIBER LOGIC
 
 def await_message(channel: str) -> str:
@@ -242,7 +250,8 @@ def await_json_message(channel: str) -> any:
     return json.decoder.JSONDecoder().decode(await_message(channel))
 
 def await_positioned() -> list[int]:
-    offset = await_json_message(CHANNEL_OTHER_POSITIONED)
+    json_payload = await_json_message(CHANNEL_OTHER_POSITIONED)
+    offset = json_payload['pos']
     print(f"Offset Recevied: {offset}")
     position = [0,0,0]
     position[0] += offset[0] + MEETING_LOCATION[0]
@@ -263,7 +272,7 @@ def await_cleared_area():
 
 # MQTT PUBLISHER LOGIC
 
-def signal_message(channel : str , message : str = "True"):
+def signal_message(channel : str , message : str = f"""" {{  \'message\' : True , \'time\' : {time.time()}  }} """):
     print(f"Sent message : {CURRENT_ROBOT} -- {channel} -> [{message}]")
     publish.single(
         topic=channel, 
@@ -273,7 +282,11 @@ def signal_message(channel : str , message : str = "True"):
     )
 
 def signal_positioned(offset):
-    signal_message(CHANNEL_SELF_POSITIONED, json.dumps(list(offset[:3])))
+    json_payload = json.dumps({
+        "pos" : copy.deepcopy(list(offset[:3])),
+        "time" : f"{time.time()}"
+    })
+    signal_message(CHANNEL_SELF_POSITIONED, json_payload)
 
 def signal_grabbed():
     signal_message(CHANNEL_SELF_GRABBED)
@@ -357,32 +370,89 @@ def grab_dice(crx10, position):
     close_grabber(crx10)
     signal_grabbed()
 
-def randomize_position(crx10):
-    print("Randomizing position.")
-    position = copy.deepcopy(MEETING_LOCATION)
-    x_offset = random.randint(-50 , 50) # x
-    y_offset = random.randint(-30 , 30) # y
-    z_offset = random.randint(-30 , 30) # z
-    position[0] += x_offset
-    position[1] += y_offset
-    position[2] += z_offset
-    print(f"New Meeting Location Offset: {[x_offset, y_offset, z_offset]}")
-    print(f"New Meeting Location: [{position}]")
-    crx10.write_cartesian_position(position)
-    signal_positioned([
+# I want to update fanuc python api.
+    # add max cartesian coord points
+    # add some other things.
+    # Postions named tuples.
+
+def generate_valid_rand_offset():
+    """
+    Given a random offset range, generates points until one of those points is within the reach of both robots. 
+    """
+    position_dj = copy.deepcopy(MEETING_PLACE_DJ)
+    position_bill = copy.deepcopy(MEETING_PLACE_BILL)
+    x_offset = None
+    y_offset = None
+    z_offset = None
+
+    
+
+    def check_if_in_sphere(pos, maxdist = 1249):
+        return pos[0] ** 2 + pos[1] ** 2 + pos[2] ** 2 < maxdist ** 2
+
+    def generate_rand_pos():
+        nonlocal position_dj
+        nonlocal position_bill
+        nonlocal x_offset
+        nonlocal y_offset
+        nonlocal z_offset
+        x_offset = random.randint(-1 * RANDOM_OFFSET[0] , RANDOM_OFFSET[0]) # x
+        y_offset = random.randint(-1 * RANDOM_OFFSET[1] , RANDOM_OFFSET[1]) # y
+        z_offset = random.randint(-1 * RANDOM_OFFSET[2] , RANDOM_OFFSET[2]) # z
+        position_dj[0] += x_offset
+        position_dj[1] += y_offset
+        position_dj[2] += z_offset
+        position_bill[0] += x_offset
+        position_bill[1] += y_offset
+        position_bill[2] += z_offset
+
+    # Check to see that both robots can reach the position, and it is valid.
+    def position_is_valid(purposed_pos : list[float]) -> bool:
+        # if purposed_pos[0] not in range(-1249, 1249):
+        #     return False
+        # if purposed_pos[1] not in range(-1249 , 1249):
+        #     return False
+        # if purposed_pos[2] not in range(-1249 , 1249):
+        #     return False
+        # return True
+        return check_if_in_sphere(purposed_pos)
+
+    generate_rand_pos()
+
+    while (position_is_valid(position_dj) == False) or (position_is_valid(position_bill) == False):
+        generate_rand_pos()
+
+    # we have valid poses.
+    return [
         x_offset,
         y_offset,
         z_offset
-    ])
+    ]
+
+
+def randomize_position(crx10):
+    print("Randomizing position.")
+    position = copy.deepcopy(MEETING_LOCATION)
+    valid_rand_position = generate_valid_rand_offset()
+    # x_offset = random.randint(-1 * RANDOM_OFFSET[0] , RANDOM_OFFSET[0]) # x
+    # y_offset = random.randint(-1 * RANDOM_OFFSET[1] , RANDOM_OFFSET[1]) # y
+    # z_offset = random.randint(-1 * RANDOM_OFFSET[2] , RANDOM_OFFSET[2]) # z
+    position[0] += valid_rand_position[0]
+    position[1] += valid_rand_position[1]
+    position[2] += valid_rand_position[2]
+    print(f"New Meeting Location Offset: {valid_rand_position}")
+    print(f"New Meeting Location: [{position}]")
+    crx10.write_cartesian_position(position)
+    signal_positioned(valid_rand_position)
 
 def clear_area(crx10):
     print("Clearing the area for other robot.")
     current_pos = crx10.read_current_cartesian_pose()
 
     if CURRENT_ROBOT == 'BILL':
-        current_pos[1] += 120
+        current_pos[1] += 200
     elif CURRENT_ROBOT == 'DJ':
-        current_pos[1] -= 120
+        current_pos[1] -= 200
     else:
         raise ValueError("Kadoosh")
 
@@ -394,6 +464,50 @@ def give_dice(crx10):
     print(f"Giving Dice to other robot.")
     await_grabbed()
     open_grabber(crx10)
+
+
+
+# class CartPosition(NamedTuple):
+#     x : float
+#     y : float
+#     z : float
+
+
+
+def do_ending_90_degree_turn(crx10):
+    # Above the dice drop off point
+    pos = copy.deepcopy(DICE_POSITONS[CURRENT_ROBOT])
+    pos[2] += 100
+    crx10.write_cartesian_position(pos)
+ 
+    # Rotating 90 degrees
+    pos[5] += 90
+    crx10.write_cartesian_position(pos)
+
+    # Back and home
+    pos[2] -= 200
+    crx10.write_cartesian_position(pos)
+
+    open_grabber(crx10)
+
+    pos[2] += 200
+    crx10.write_cartesian_position(pos)
+
+    reset_to_home(crx10)
+
+
+
+def do_bye_bye_wave(crx10):
+    # go to meeting space.
+    print("DJ is waving good bye!")
+    crx10.write_cartesian_position(MEETING_LOCATION)
+    # Bob up and down!
+    UP_WAVE = copy.deepcopy(MEETING_LOCATION)
+    DOWN_WAVE = copy.deepcopy(MEETING_LOCATION)
+    UP_WAVE[2] += 200
+    DOWN_WAVE[2] -= 200
+    crx10.write_cartesian_position(UP_WAVE)
+    crx10.write_cartesian_position(DOWN_WAVE)
 
 
 def do_dj_dice_grabs(crx10):
@@ -431,21 +545,33 @@ def on_connect(client, userdata, flags, reason_code, properties):
     else:
         print(f"Failed to connect. Reason code: {reason_code}")
 
-
+# Summary Changes
+    # - Added timestamps
+    # - Updated Random offset
+    # - We could also have a handler funciton to prevent the random coords choosen to be out of coord reach of the robot. 
 
 def main():
     crx10 = robot(ROBOTS[CURRENT_ROBOT])
     time.sleep(1)
-    crx10.set_speed(50)
+    crx10.set_speed(70)
     # crx10.write_cartesian_position(MEETING_PLACE_DJ)
     goto_start(crx10)
     # DJ
     if CURRENT_ROBOT == 'DJ':
+        crx10.write_cartesian_position(MEETING_PLACE_DJ) # To prevent joint limit issues?
+        # This might be nessicary to avoid the lock up issue. we can then have it pursue a normal cartesian later.
+        # crx10.write_joint_pose([
+
+        # ])
         do_dj_dice_grabs(crx10)
+        do_bye_bye_wave(crx10)
+        reset_to_home(crx10)
+
     else:
         grab_dice_at_start(crx10)
         do_bill_dice_grabs(crx10)
-        drop_dice_at_start(crx10)
+        # drop_dice_at_start(crx10)
+        do_ending_90_degree_turn(crx10)
 
         
 
