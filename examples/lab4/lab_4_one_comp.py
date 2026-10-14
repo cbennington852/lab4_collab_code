@@ -112,7 +112,7 @@ import time
 
 # SETTINGS
 
-MQTT_BROKER_IP = '10.1.1.146'
+MQTT_BROKER_IP = '10.1.1.132'
 MQTT_PORT = 1883
 CURRENT_ROBOT = 'DJ'
 
@@ -558,6 +558,10 @@ def main():
     start_time = time.time()
     goto_start(crx10)
     # DJ
+    # open_grabber(crx10)
+    # close_grabber(crx10)
+    # open_grabber(crx10)
+
     if CURRENT_ROBOT == 'DJ':
         crx10.write_cartesian_position(MEETING_PLACE_DJ) # To prevent joint limit issues?
         # This might be nessicary to avoid the lock up issue. we can then have it pursue a normal cartesian later.

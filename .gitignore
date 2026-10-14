@@ -8,3 +8,6 @@ Doxyfile*
 
 # jetbrains IDEs
 .idea/
+
+examples/venv
+examples/venv/
