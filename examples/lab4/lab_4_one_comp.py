@@ -114,7 +114,7 @@ import time
 
 MQTT_BROKER_IP = '10.1.1.132'
 MQTT_PORT = 1883
-CURRENT_ROBOT = 'BILL'
+CURRENT_ROBOT = 'DJ'
 
 ROBOTS = {
     "BILL" : '10.1.1.31',
@@ -136,10 +136,16 @@ RANDOM_OFFSET = [
 ]
 
 
+# NOTE: These are joint positions
+CALIBRATION_RESET_POSITION = {
+    "DJ" : [0,0,0,0,-90,30],
+    "BILL" : [0,0,0,0,-90,0]
+}
+
 
 # Global Positions:
 MEETING_PLACE_DJ = [
-    335.029 ,
+    335.029 + 300,
     717.254,
     309.475,
     84.659,
@@ -147,7 +153,7 @@ MEETING_PLACE_DJ = [
     -178.403
 ]
 MEETING_PLACE_BILL = [
-    408.599,
+    408.599 + 300,
     -1078.148,
     327.646,
     93.819,
@@ -161,7 +167,7 @@ HOME_POSITION_DJ = [
     594.185,
     -32.643,
     491.753,
-    179.193,
+    100.193,
     -0.669,
     -10.0
 ]
@@ -297,6 +303,9 @@ def signal_released():
 def signal_cleared_area():
     signal_message(CHANNEL_SELF_CLEARED_AREA)
 
+def recalibrate_robot(crx10):
+    crx10.write_joint_pose(CALIBRATION_RESET_POSITION[CURRENT_ROBOT])
+
 # DICE PASSING LOGIC
 
 def open_grabber(crx10):
@@ -338,6 +347,7 @@ def reset_to_home(crx10):
 def goto_start(crx10):
     open_grabber(crx10)
     print("Going to home")
+    print(START_LOCATION)
     crx10.write_cartesian_position(START_LOCATION)
 
 def position_dice_grab(crx10, position):
@@ -387,7 +397,7 @@ def generate_valid_rand_offset():
 
     
 
-    def check_if_in_sphere(pos, maxdist = 1249 - 200):
+    def check_if_in_sphere(pos, maxdist = 1249 - 50):
         return pos[0] ** 2 + pos[1] ** 2 + pos[2] ** 2 < maxdist ** 2
 
     def generate_rand_pos():
@@ -396,6 +406,8 @@ def generate_valid_rand_offset():
         nonlocal x_offset
         nonlocal y_offset
         nonlocal z_offset
+        position_dj = copy.deepcopy(MEETING_PLACE_DJ)
+        position_bill = copy.deepcopy(MEETING_PLACE_BILL)
         x_offset = random.randint(-1 * RANDOM_OFFSET[0] , RANDOM_OFFSET[0]) # x
         y_offset = random.randint(-1 * RANDOM_OFFSET[1] , RANDOM_OFFSET[1]) # y
         z_offset = random.randint(-1 * RANDOM_OFFSET[2] , RANDOM_OFFSET[2]) # z
@@ -558,7 +570,9 @@ def on_connect(client, userdata, flags, reason_code, properties):
 def main():
     crx10 = robot(ROBOTS[CURRENT_ROBOT])
     time.sleep(1)
-    crx10.set_speed(70)
+    crx10.set_speed(90)
+    # Recalibrate robot
+    recalibrate_robot(crx10)
     # crx10.write_cartesian_position(MEETING_PLACE_DJ)
     start_time = time.time()
     goto_start(crx10)
