@@ -150,7 +150,7 @@ MEETING_PLACE_DJ = [
     309.475,
     84.659,
     -60.902,
-    -178.403
+    -178.403 
 ]
 MEETING_PLACE_BILL = [
     408.599 + 300,
@@ -278,6 +278,8 @@ def await_cleared_area():
 
 # MQTT PUBLISHER LOGIC
 
+
+
 def signal_message(channel : str , message : str = f"""" {{  \'message\' : True , \'time\' : {time.time()}  }} """):
     print(f"Sent message : {CURRENT_ROBOT} -- {channel} -> [{message}]")
     publish.single(
@@ -304,7 +306,10 @@ def signal_cleared_area():
     signal_message(CHANNEL_SELF_CLEARED_AREA)
 
 def recalibrate_robot(crx10):
-    crx10.write_joint_pose(CALIBRATION_RESET_POSITION[CURRENT_ROBOT])
+    cali_pos = CALIBRATION_RESET_POSITION[CURRENT_ROBOT]
+    print(cali_pos)
+    crx10.write_joint_pose(cali_pos)
+    print("Calibration Complete!")
 
 # DICE PASSING LOGIC
 
@@ -442,6 +447,7 @@ def generate_valid_rand_offset():
     ]
 
 
+
 def randomize_position(crx10):
     print("Randomizing position.")
     position = copy.deepcopy(MEETING_LOCATION)
@@ -517,14 +523,17 @@ def do_ending_90_degree_turn(crx10):
 def do_bye_bye_wave(crx10):
     # go to meeting space.
     print("DJ is waving good bye!")
-    crx10.write_cartesian_position(MEETING_LOCATION)
-    # Bob up and down!
-    UP_WAVE = copy.deepcopy(MEETING_LOCATION)
-    DOWN_WAVE = copy.deepcopy(MEETING_LOCATION)
-    UP_WAVE[2] += 200
-    DOWN_WAVE[2] -= 200
-    crx10.write_cartesian_position(UP_WAVE)
-    crx10.write_cartesian_position(DOWN_WAVE)
+    for k in range(0 , 3):
+        open_grabber(crx10)
+        close_grabber(crx10)
+    # crx10.write_cartesian_position(MEETING_LOCATION)
+    # # Bob up and down!
+    # UP_WAVE = copy.deepcopy(MEETING_LOCATION)
+    # DOWN_WAVE = copy.deepcopy(MEETING_LOCATION)
+    # UP_WAVE[2] += 200
+    # DOWN_WAVE[2] -= 200
+    # crx10.write_cartesian_position(UP_WAVE)
+    # crx10.write_cartesian_position(DOWN_WAVE)
 
 
 def do_dj_dice_grabs(crx10):
@@ -575,26 +584,26 @@ def main():
     recalibrate_robot(crx10)
     # crx10.write_cartesian_position(MEETING_PLACE_DJ)
     start_time = time.time()
-    goto_start(crx10)
     open_grabber(crx10)
-    # close_grabber(crx10)
-    # open_grabber(crx10)
+  
 
     if CURRENT_ROBOT == 'DJ':
-        crx10.write_cartesian_position(MEETING_PLACE_DJ) # To prevent joint limit issues?
+        # crx10.write_cartesian_position(MEETING_PLACE_DJ) # To prevent joint limit issues?
         # This might be nessicary to avoid the lock up issue. we can then have it pursue a normal cartesian later.
         # crx10.write_joint_pose([
 
         # ])
         do_dj_dice_grabs(crx10)
         do_bye_bye_wave(crx10)
-        reset_to_home(crx10)
+        recalibrate_robot(crx10)
 
     else:
         grab_dice_at_start(crx10)
         do_bill_dice_grabs(crx10)
         # drop_dice_at_start(crx10)
         do_ending_90_degree_turn(crx10)
+        recalibrate_robot(crx10)
+
 
     end_time = time.time()
     print(f"Total Program Time: {end_time-start_time}")
